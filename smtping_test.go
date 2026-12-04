@@ -27,6 +27,7 @@ func TestServerBandWins(t *testing.T) {
 		{`{"status":"valid"}`, BandSafe},
 		{`{"status":"valid","band":"other"}`, BandSafe},
 		{`{"status":"no_reply"}`, BandAvoid},
+		{`{"status":"risky_legacy"}`, BandJudgement},
 	}
 	for _, c := range cases {
 		var r VerifyResult
