@@ -33,7 +33,7 @@ Every result has a `Band()` for simple routing:
 
 | band | statuses | action |
 | --- | --- | --- |
-| `BandSafe` | valid, alias | send |
+| `BandSafe` | valid, valid_catchall, alias | send |
 | `BandAvoid` | invalid, spamtrap, disposable, blacklisted, complainer, spambot, inbox_full | remove |
 | `BandJudgement` | catch_all, unknown, role and others | your call |
 
