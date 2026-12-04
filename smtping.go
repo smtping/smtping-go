@@ -31,7 +31,7 @@ const (
 type Band string
 
 const (
-	BandSafe      Band = "safe"      // valid, alias: send
+	BandSafe      Band = "safe"      // valid, alias, valid_catchall: send
 	BandAvoid     Band = "avoid"     // invalid, spamtrap, disposable, blacklisted, complainer, spambot, inbox_full: remove
 	BandJudgement Band = "judgement" // catch_all, unknown, risky_legacy, role and others: your call
 )
@@ -54,7 +54,7 @@ func IsEmail(v string) bool { return emailRe.MatchString(strings.TrimSpace(v)) }
 // BandFor returns the routing band for a verification status. VerifyResult.Band is the one the API decided.
 func BandFor(status string) Band {
 	switch status {
-	case "valid", "alias":
+	case "valid", "alias", "valid_catchall":
 		return BandSafe
 	case "invalid", "spamtrap", "disposable", "blacklisted", "complainer", "spambot", "inbox_full", "no_reply":
 		return BandAvoid
