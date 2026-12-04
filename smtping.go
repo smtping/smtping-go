@@ -33,7 +33,7 @@ type Band string
 const (
 	BandSafe      Band = "safe"      // valid, alias: send
 	BandAvoid     Band = "avoid"     // invalid, spamtrap, disposable, blacklisted, complainer, spambot, inbox_full: remove
-	BandJudgement Band = "judgement" // catch_all, unknown, role and others: your call
+	BandJudgement Band = "judgement" // catch_all, unknown, risky_legacy, role and others: your call
 )
 
 // Check is a threat list available to Client.Check and Client.CheckBatch.
