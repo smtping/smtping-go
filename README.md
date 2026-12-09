@@ -73,6 +73,31 @@ fmt.Println(trap.Matched, trap.Source)
 batch, err := client.CheckBatch(ctx, smtping.CheckDisposable, emails)
 ```
 
+## Offline check
+
+Answers from the threat lists and earlier full verifications, without an SMTP call.
+
+```go
+r, err := client.VerifyOffline(ctx, "jane@example.com")
+fmt.Println(r.Status, r.Reasons) // reject [spamtrap role]
+if r.VerifiedAt != nil {
+	fmt.Println(*r.Source, r.VerifiedAt) // history 2026-11-30 08:15:00 +0000 UTC
+}
+```
+
+`Status` is `reject` (with `Reasons`), a verdict of an earlier verification, or `unknown`. Credits: 1 for a reject or a history verdict, 0 for unknown; 1 available credit is required.
+
+## Catch-all check
+
+Pass a domain, or an email address (only its domain is checked).
+
+```go
+c, err := client.CheckCatchall(ctx, "example.com") // or "jane@example.com"
+fmt.Println(c.Result, c.Matched) // catchall true
+```
+
+`Result` is `catchall`, `not_catchall` or `unknown`. Credits: 1 for a new answer, 0 when cached or unknown.
+
 ## Credits
 
 ```go
