@@ -122,6 +122,31 @@ type CheckBatchResult struct {
 	Results          []CheckBatchItem `json:"results"`
 }
 
+// OfflineResult is the answer of Client.VerifyOffline. Status is "reject", a verdict of an earlier
+// full verification (valid, alias, invalid, catchall, valid_catchall, inbox_full) or "unknown".
+type OfflineResult struct {
+	Email            string     `json:"email"`
+	Domain           string     `json:"domain"`
+	Status           string     `json:"status"`
+	Reasons          []string   `json:"reasons"`          // empty unless Status is "reject"
+	Source           *string    `json:"source"`           // "lists", "history" or nil
+	VerifiedAt       *time.Time `json:"verifiedAt"`       // set only when Source is "history"
+	CreditsCharged   int64      `json:"creditsCharged"`
+	RemainingCredits int64      `json:"remainingCredits"`
+}
+
+// CatchallResult is the answer of Client.CheckCatchall. Result is "catchall", "not_catchall" or "unknown".
+type CatchallResult struct {
+	Domain           string     `json:"domain"`
+	Check            string     `json:"check"`
+	Result           string     `json:"result"`
+	Matched          bool       `json:"matched"` // true only when Result is "catchall"
+	Source           *string    `json:"source"`  // "smtp-probe" or "cache"
+	CheckedAt        *time.Time `json:"checkedAt"`
+	CreditsCharged   int64      `json:"creditsCharged"`
+	RemainingCredits int64      `json:"remainingCredits"`
+}
+
 type Credits struct {
 	Remaining int64  `json:"remaining"`
 	Plan      string `json:"plan,omitempty"`
@@ -252,6 +277,38 @@ func (c *Client) CheckBatch(ctx context.Context, check Check, emails []string) (
 	}
 	var r CheckBatchResult
 	if err := c.Request(ctx, http.MethodPost, "/checks/"+string(t)+"/batch", map[string][]string{"emails": list}, &r); err != nil {
+		return nil, err
+	}
+	return &r, nil
+}
+
+// VerifyOffline answers from the threat lists and earlier verifications, without an SMTP call.
+// It costs 1 credit for a reject or a history verdict, 0 for unknown, and needs 1 available credit.
+func (c *Client) VerifyOffline(ctx context.Context, email string) (*OfflineResult, error) {
+	e := strings.TrimSpace(email)
+	if e == "" {
+		return nil, validation("email is required")
+	}
+	var r OfflineResult
+	if err := c.Request(ctx, http.MethodPost, "/verify/offline", map[string]string{"email": e}, &r); err != nil {
+		return nil, err
+	}
+	return &r, nil
+}
+
+// CheckCatchall tells whether a domain accepts any address. Pass a domain, or an email address
+// (only its domain is checked). It costs 1 credit for a new answer, 0 when cached or unknown.
+func (c *Client) CheckCatchall(ctx context.Context, domainOrEmail string) (*CatchallResult, error) {
+	v := strings.TrimSpace(domainOrEmail)
+	if v == "" {
+		return nil, validation("domain or email is required")
+	}
+	key := "domain"
+	if strings.Contains(v, "@") {
+		key = "email"
+	}
+	var r CatchallResult
+	if err := c.Request(ctx, http.MethodPost, "/checks/catchall", map[string]string{key: v}, &r); err != nil {
 		return nil, err
 	}
 	return &r, nil

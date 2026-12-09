@@ -34,7 +34,7 @@ const (
 	exitJudgement = 11
 )
 
-var commands = []string{"auth", "login", "logout", "verify", "check", "bulk", "status", "results", "credits", "raw", "completion", "version", "help"}
+var commands = []string{"auth", "login", "logout", "verify", "check", "offline", "catchall", "bulk", "status", "results", "credits", "raw", "completion", "version", "help"}
 var checkTypes = []string{"spamtrap", "disposable", "spambot", "complainer"}
 
 const help = `SMTPing CLI %s
@@ -45,6 +45,8 @@ Usage
   smtping auth logout                    Remove the saved key
   smtping verify <email> [email...]      Verify one or more addresses
   smtping check <type> <email>           spamtrap | disposable | spambot | complainer
+  smtping offline <email>                Offline check: threat lists and earlier verdicts, no SMTP
+  smtping catchall <domain-or-email>     Does the domain accept any address?
   smtping bulk <file> [--wait]           Submit a CSV or TXT file as one bulk job
   smtping status <job-id>                Progress of a bulk job
   smtping results <job-id>               Results of a finished job
@@ -499,6 +501,20 @@ func run(ctx context.Context, a *args) int {
 			fail(exitUsage, "Usage: smtping check <spamtrap|disposable|spambot|complainer> <email>")
 		}
 		r, err := client(a).Check(ctx, smtping.Check(t), email)
+		must(err)
+		printJSON(r)
+	case "offline":
+		if arg(0) == "" {
+			fail(exitUsage, "Usage: smtping offline <email>")
+		}
+		r, err := client(a).VerifyOffline(ctx, arg(0))
+		must(err)
+		printJSON(r)
+	case "catchall":
+		if arg(0) == "" {
+			fail(exitUsage, "Usage: smtping catchall <domain-or-email>")
+		}
+		r, err := client(a).CheckCatchall(ctx, arg(0))
 		must(err)
 		printJSON(r)
 	case "credits":
