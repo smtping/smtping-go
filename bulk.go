@@ -7,16 +7,65 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 )
 
 type BulkJob struct {
 	JobID           string `json:"jobId"`
-	Status          string `json:"status"` // Queued, Processing, Succeeded, Failed or Cancelled
-	TotalEmails     int    `json:"totalEmails"`
-	ProcessedEmails int    `json:"processedEmails"`
-	ErrorMessage    string `json:"errorMessage,omitempty"`
+	Status          string `json:"status"`          // Queued, Ready, Processing, Succeeded, Failed or Cancelled
+	Progress        int    `json:"progress"`        // 0 to 100
+	TotalEmails     int    `json:"totalEmails"`     // distinct addresses; 0 when the API does not know it (older jobs)
+	ProcessedEmails int    `json:"processedEmails"` // addresses with a verdict so far
+	RemainingEmails *int   `json:"remainingEmails"` // TotalEmails - ProcessedEmails, 0 once Succeeded; nil for older jobs
+	QueuePosition   *int   `json:"queuePosition"`   // 1 = next to start; set only while Queued
+	// Source is where the job came from: dashboard, api, mcp, n8n, apify, mailwizz, mautic, zapier, whmcs (open list).
+	Source       string       `json:"source,omitempty"`
+	FileName     *string      `json:"fileName"`          // uploaded file name for dashboard jobs, nil for API jobs
+	Summary      *BulkSummary `json:"summary,omitempty"` // Bulk.Get only: counts so far while Processing, final once Succeeded
+	CreatedAt    *time.Time   `json:"createdAt,omitempty"`
+	StartedAt    *time.Time   `json:"startedAt"`
+	FinishedAt   *time.Time   `json:"finishedAt"`
+	ErrorMessage string       `json:"errorMessage,omitempty"`
+}
+
+// BulkSummary holds the verdict counts of a job. While the job is processing they are the counts so far.
+type BulkSummary struct {
+	Valid          int64            `json:"valid"`
+	Invalid        int64            `json:"invalid"`
+	Risky          int64            `json:"risky"`
+	Unknown        int64            `json:"unknown"`
+	Safe           int64            `json:"safe"`
+	Avoid          int64            `json:"avoid"`
+	Judgement      int64            `json:"judgement"`
+	RiskyBreakdown map[string]int64 `json:"riskyBreakdown,omitempty"` // spamtrap, catchall, disposable, ...
+}
+
+// BulkJobStatus filters Client.ListBulkJobs. The zero value lists every job.
+type BulkJobStatus string
+
+const (
+	BulkJobsRunning   BulkJobStatus = "running"
+	BulkJobsQueued    BulkJobStatus = "queued" // includes Ready
+	BulkJobsSucceeded BulkJobStatus = "succeeded"
+	BulkJobsFailed    BulkJobStatus = "failed"
+)
+
+// ListBulkJobsOptions are the filters of Client.ListBulkJobs. A nil value means all jobs, first page, 20 per page.
+type ListBulkJobsOptions struct {
+	Status   BulkJobStatus // empty: every status
+	Page     int           // from 1, default 1
+	PageSize int           // 1 to 100, default 20
+}
+
+// BulkJobList is one page of the account's bulk jobs, newest first. Items have no Summary.
+type BulkJobList struct {
+	Page       int       `json:"page"`
+	PageSize   int       `json:"pageSize"`
+	TotalCount int       `json:"totalCount"`
+	TotalPages int       `json:"totalPages"`
+	Items      []BulkJob `json:"items"`
 }
 
 type WaitOptions struct {
@@ -45,6 +94,51 @@ func (b *BulkService) Create(ctx context.Context, emails []string) (*BulkJob, er
 		job.TotalEmails = len(list)
 	}
 	return &job, nil
+}
+
+// ListBulkJobs lists the account's bulk jobs from every source (dashboard, API, integrations), newest first.
+func (c *Client) ListBulkJobs(ctx context.Context, opts *ListBulkJobsOptions) (*BulkJobList, error) {
+	var o ListBulkJobsOptions
+	if opts != nil {
+		o = *opts
+	}
+	q := url.Values{}
+	if o.Status != "" {
+		st := BulkJobStatus(strings.ToLower(strings.TrimSpace(string(o.Status))))
+		switch st {
+		case BulkJobsRunning, BulkJobsQueued, BulkJobsSucceeded, BulkJobsFailed:
+			q.Set("status", string(st))
+		default:
+			return nil, validation(fmt.Sprintf("unknown status %q: use running, queued, succeeded or failed", string(o.Status)))
+		}
+	}
+	if o.Page == 0 {
+		o.Page = 1
+	}
+	if o.PageSize == 0 {
+		o.PageSize = 20
+	}
+	if o.Page < 1 {
+		return nil, validation("page must be 1 or more")
+	}
+	if o.PageSize < 1 || o.PageSize > 100 {
+		return nil, validation("page size must be between 1 and 100")
+	}
+	q.Set("page", strconv.Itoa(o.Page))
+	q.Set("pageSize", strconv.Itoa(o.PageSize))
+	var r BulkJobList
+	if err := c.Request(ctx, http.MethodGet, "/verify/bulk?"+q.Encode(), nil, &r); err != nil {
+		return nil, err
+	}
+	if r.Items == nil {
+		r.Items = []BulkJob{}
+	}
+	return &r, nil
+}
+
+// List is the same as Client.ListBulkJobs.
+func (b *BulkService) List(ctx context.Context, opts *ListBulkJobsOptions) (*BulkJobList, error) {
+	return b.c.ListBulkJobs(ctx, opts)
 }
 
 func (b *BulkService) Get(ctx context.Context, jobID string) (*BulkJob, error) {

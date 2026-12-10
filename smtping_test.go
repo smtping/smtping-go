@@ -191,3 +191,100 @@ func TestCheckCatchallNullCheckedAt(t *testing.T) {
 		t.Fatalf("result = %+v", r)
 	}
 }
+
+func queryServer(t *testing.T, resp string) (*Client, *captured, *string) {
+	t.Helper()
+	got := &captured{}
+	var query string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got.n++
+		got.path = r.URL.Path
+		query = r.URL.RawQuery
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(resp))
+	}))
+	t.Cleanup(srv.Close)
+	c, err := New(WithAPIKey("sk_test"), WithBaseURL(srv.URL))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c, got, &query
+}
+
+const bulkListBody = `{"page":1,"pageSize":20,"totalCount":2,"totalPages":1,"items":[
+ {"jobId":"j1","status":"Processing","progress":40,"processedEmails":400,"totalEmails":1000,"remainingEmails":600,
+  "queuePosition":null,"source":"mcp","fileName":null,"createdAt":"2026-12-10T09:00:00Z","startedAt":"2026-12-10T09:00:05Z",
+  "finishedAt":null,"errorMessage":null},
+ {"jobId":"j2","status":"Queued","progress":0,"processedEmails":0,"totalEmails":null,"remainingEmails":null,
+  "queuePosition":2,"source":"dashboard","fileName":"leads.csv","createdAt":"2026-12-10T08:00:00Z","startedAt":null,
+  "finishedAt":null,"errorMessage":null}]}`
+
+func TestListBulkJobsDefaults(t *testing.T) {
+	c, got, q := queryServer(t, bulkListBody)
+	r, err := c.ListBulkJobs(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.path != "/verify/bulk" || *q != "page=1&pageSize=20" {
+		t.Fatalf("request = %s?%s", got.path, *q)
+	}
+	if r.Page != 1 || r.PageSize != 20 || r.TotalCount != 2 || r.TotalPages != 1 || len(r.Items) != 2 {
+		t.Fatalf("page = %+v", r)
+	}
+	a, b := r.Items[0], r.Items[1]
+	if a.JobID != "j1" || a.Status != "Processing" || a.Progress != 40 || a.ProcessedEmails != 400 || a.TotalEmails != 1000 ||
+		a.RemainingEmails == nil || *a.RemainingEmails != 600 || a.QueuePosition != nil || a.Source != "mcp" ||
+		a.FileName != nil || a.Summary != nil || a.FinishedAt != nil ||
+		a.StartedAt == nil || !a.StartedAt.Equal(time.Date(2026, 12, 10, 9, 0, 5, 0, time.UTC)) {
+		t.Fatalf("item 0 = %+v", a)
+	}
+	if b.TotalEmails != 0 || b.RemainingEmails != nil || b.QueuePosition == nil || *b.QueuePosition != 2 ||
+		b.Source != "dashboard" || b.FileName == nil || *b.FileName != "leads.csv" || b.StartedAt != nil {
+		t.Fatalf("item 1 = %+v", b)
+	}
+}
+
+func TestListBulkJobsOptions(t *testing.T) {
+	c, got, q := queryServer(t, bulkListBody)
+	ctx := context.Background()
+	if _, err := c.ListBulkJobs(ctx, &ListBulkJobsOptions{Status: BulkJobsRunning, Page: 2, PageSize: 50}); err != nil {
+		t.Fatal(err)
+	}
+	if got.path != "/verify/bulk" || *q != "page=2&pageSize=50&status=running" {
+		t.Fatalf("request = %s?%s", got.path, *q)
+	}
+	if _, err := c.Bulk.List(ctx, &ListBulkJobsOptions{Status: "Queued"}); err != nil {
+		t.Fatal(err)
+	}
+	if *q != "page=1&pageSize=20&status=queued" {
+		t.Fatalf("Bulk.List query = %s", *q)
+	}
+	for _, o := range []ListBulkJobsOptions{{Status: "done"}, {Status: "Processing"}, {Page: -1}, {PageSize: 101}, {PageSize: -5}} {
+		if _, err := c.ListBulkJobs(ctx, &o); !errors.Is(err, ErrValidation) {
+			t.Fatalf("%+v: want ErrValidation, got %v", o, err)
+		}
+	}
+	if got.n != 2 {
+		t.Fatalf("bad options made an HTTP call (%d calls)", got.n)
+	}
+}
+
+func TestBulkGetLiveProgress(t *testing.T) {
+	c, got, _ := queryServer(t, `{"jobId":"j1","status":"Processing","progress":40,"processedEmails":400,"totalEmails":1000,
+ "remainingEmails":600,"queuePosition":null,"source":"api","fileName":null,
+ "summary":{"valid":300,"invalid":50,"risky":50,"unknown":0,"avoid":50,"safe":300,"judgement":50,
+  "riskyBreakdown":{"spamtrap":0,"catchall":50}},
+ "createdAt":"2026-12-10T09:00:00Z","startedAt":"2026-12-10T09:00:05Z","finishedAt":null,"errorMessage":null}`)
+	j, err := c.Bulk.Get(context.Background(), "j1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.path != "/verify/bulk/j1" {
+		t.Fatalf("path = %s", got.path)
+	}
+	if j.TotalEmails != 1000 || j.RemainingEmails == nil || *j.RemainingEmails != 600 || j.Source != "api" ||
+		j.Summary == nil || j.Summary.Valid != 300 || j.Summary.Judgement != 50 || j.Summary.RiskyBreakdown["catchall"] != 50 ||
+		j.StartedAt == nil || j.FinishedAt != nil {
+		t.Fatalf("job = %+v", j)
+	}
+}

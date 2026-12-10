@@ -62,6 +62,25 @@ for _, x := range rows {
 
 Or step by step with `Bulk.Create`, `Bulk.Get`, `Bulk.Wait` and `Bulk.Results`.
 
+## Bulk progress / list jobs
+
+Lost the job id, or the list was started from the dashboard or an integration? List the account's jobs, newest first:
+
+```go
+page, err := client.ListBulkJobs(ctx, &smtping.ListBulkJobsOptions{Status: smtping.BulkJobsRunning})
+// or client.Bulk.List(ctx, nil) for every job
+for _, j := range page.Items {
+	fmt.Println(j.JobID, j.Source, j.ProcessedEmails, "/", j.TotalEmails)
+	if j.RemainingEmails != nil {
+		fmt.Println(*j.RemainingEmails, "left")
+	}
+}
+```
+
+`Status` is optional: `BulkJobsRunning`, `BulkJobsQueued`, `BulkJobsSucceeded` or `BulkJobsFailed` (another value returns `ErrValidation`). `Page` starts at 1 and `PageSize` goes from 1 to 100 (default 20); the page also has `TotalCount` and `TotalPages`.
+
+`Bulk.Get` returns the same fields plus `Summary`. While the job is processing, `Summary` holds the counts so far; once it has succeeded, the final counts. `QueuePosition` is set only while the job is queued (1 means next to start). For older jobs `TotalEmails` is 0 and `RemainingEmails` is nil. `FileName` is nil for API jobs.
+
 ## Threat list checks
 
 ```go
