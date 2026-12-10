@@ -216,7 +216,7 @@ const bulkListBody = `{"page":1,"pageSize":20,"totalCount":2,"totalPages":1,"ite
  {"jobId":"j1","status":"Processing","progress":40,"processedEmails":400,"totalEmails":1000,"remainingEmails":600,
   "queuePosition":null,"source":"mcp","fileName":null,"createdAt":"2026-12-10T09:00:00Z","startedAt":"2026-12-10T09:00:05Z",
   "finishedAt":null,"errorMessage":null},
- {"jobId":"j2","status":"Queued","progress":0,"processedEmails":0,"totalEmails":null,"remainingEmails":null,
+ {"jobId":"j2","status":"Preparing","progress":0,"processedEmails":0,"totalEmails":null,"remainingEmails":null,
   "queuePosition":2,"source":"dashboard","fileName":"leads.csv","createdAt":"2026-12-10T08:00:00Z","startedAt":null,
   "finishedAt":null,"errorMessage":null}]}`
 
@@ -260,12 +260,20 @@ func TestListBulkJobsOptions(t *testing.T) {
 	if *q != "page=1&pageSize=20&status=queued" {
 		t.Fatalf("Bulk.List query = %s", *q)
 	}
+	for _, st := range []BulkJobStatus{BulkJobsPreparing, BulkJobsQueued} {
+		if _, err := c.ListBulkJobs(ctx, &ListBulkJobsOptions{Status: st}); err != nil {
+			t.Fatal(err)
+		}
+		if *q != "page=1&pageSize=20&status=preparing" {
+			t.Fatalf("%s query = %s", st, *q)
+		}
+	}
 	for _, o := range []ListBulkJobsOptions{{Status: "done"}, {Status: "Processing"}, {Page: -1}, {PageSize: 101}, {PageSize: -5}} {
 		if _, err := c.ListBulkJobs(ctx, &o); !errors.Is(err, ErrValidation) {
 			t.Fatalf("%+v: want ErrValidation, got %v", o, err)
 		}
 	}
-	if got.n != 2 {
+	if got.n != 4 {
 		t.Fatalf("bad options made an HTTP call (%d calls)", got.n)
 	}
 }
