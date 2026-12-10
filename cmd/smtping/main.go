@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -34,8 +35,9 @@ const (
 	exitJudgement = 11
 )
 
-var commands = []string{"auth", "login", "logout", "verify", "check", "offline", "catchall", "bulk", "status", "results", "credits", "raw", "completion", "version", "help"}
+var commands = []string{"auth", "login", "logout", "verify", "check", "offline", "catchall", "bulk", "status", "jobs", "cancel", "results", "credits", "raw", "completion", "version", "help"}
 var checkTypes = []string{"spamtrap", "disposable", "spambot", "complainer"}
+var jobStatuses = []string{"running", "preparing", "paused", "succeeded", "failed"}
 
 const help = `SMTPing CLI %s
 
@@ -49,6 +51,8 @@ Usage
   smtping catchall <domain-or-email>     Does the domain accept any address?
   smtping bulk <file> [--wait]           Submit a CSV or TXT file as one bulk job
   smtping status <job-id>                Progress of a bulk job
+  smtping jobs [--status <status>]       Your bulk jobs from every source, newest first
+  smtping cancel <job-id> [--yes]        Cancel a bulk job (checked addresses stay charged)
   smtping results <job-id>               Results of a finished job
   smtping credits                        Remaining credits
   smtping raw <METHOD> <path>            Call any API endpoint, e.g. raw GET /credits
@@ -60,9 +64,12 @@ Options
   --table              Table output, even in a pipe
   --out <file>         Write results to a CSV file (bulk, results)
   --wait               Wait for the bulk job to finish (bulk)
+  --status <status>    running | preparing | paused | succeeded | failed (jobs)
+  --page <n>           Page of the job list, from 1 (jobs)
+  --page-size <n>      Jobs per page, 1 to 100, default 20 (jobs)
   --fail-on <band>     Exit with a verdict code: avoid (10) or judgement (10 or 11)
   --data <json|@file>  Request body (raw)
-  -y, --yes            Do not ask before spending credits on a bulk job
+  -y, --yes            Do not ask before a bulk job spends credits, or before a cancel
   -h, --help           Show help
   -v, --version        Show version
 
@@ -82,6 +89,9 @@ type args struct {
 	out     string
 	failOn  string
 	data    string
+	status  string
+	page    string
+	size    string
 	help    bool
 	version bool
 }
@@ -118,6 +128,12 @@ func parseArgs(argv []string) *args {
 			a.failOn = next(&i)
 		case "--data", "-d":
 			a.data = next(&i)
+		case "--status":
+			a.status = next(&i)
+		case "--page":
+			a.page = next(&i)
+		case "--page-size":
+			a.size = next(&i)
 		case "-h", "--help":
 			a.help = true
 		case "-v", "--version":
@@ -394,6 +410,153 @@ func confirmSpend(n int, a *args) {
 	}
 }
 
+// cancelNotice says in plain words what a cancel does (the API rule: what is spent stays spent).
+const cancelNotice = "The addresses already verified are delivered and charged. The others are not checked and not charged. A list that has not started yet costs nothing."
+
+func confirmCancel(id string, a *args) {
+	if a.yes {
+		return
+	}
+	if !isTerminal(os.Stdin) {
+		fail(exitUsage, "Add --yes to cancel job %s without a terminal.", id)
+	}
+	fmt.Fprintln(os.Stderr, cancelNotice)
+	ans := strings.ToLower(ask(fmt.Sprintf("Cancel job %s? [y/N] ", id)))
+	if ans != "y" && ans != "yes" {
+		fail(exitUsage, "Not cancelled.")
+	}
+}
+
+// cancelError turns the cancel refusals of the API into plain sentences.
+func cancelError(err error) string {
+	var e *smtping.Error
+	if errors.As(err, &e) {
+		switch {
+		case e.StatusCode == 403 && strings.Contains(e.Body, "team_role_forbidden"):
+			return "Only a team admin can cancel this list."
+		case e.StatusCode == 409 && strings.Contains(e.Body, "already_finished"):
+			return "This job has already finished: there is nothing to cancel."
+		case e.StatusCode == 404:
+			return "No bulk job with this id on your account."
+		}
+	}
+	return friendly(err)
+}
+
+// cancelExit: the team refusal comes back as an authentication error, but the key is fine (exit 1, not 3).
+func cancelExit(err error) int {
+	var e *smtping.Error
+	if errors.As(err, &e) && e.StatusCode == 403 && strings.Contains(e.Body, "team_role_forbidden") {
+		return exitError
+	}
+	return exitCodeFor(err)
+}
+
+// jobsOptions reads --status, --page and --page-size. The API has no "paused" filter: paused lists are part of
+// "preparing", so paused asks for that and keeps the paused jobs of the page.
+func jobsOptions(a *args) (*smtping.ListBulkJobsOptions, bool, error) {
+	o := &smtping.ListBulkJobsOptions{}
+	paused := false
+	if st := strings.ToLower(strings.TrimSpace(a.status)); st != "" {
+		ok := st == "queued"
+		for _, s := range jobStatuses {
+			ok = ok || s == st
+		}
+		if !ok {
+			return nil, false, fmt.Errorf("--status takes %s.", strings.Join(jobStatuses, ", "))
+		}
+		if st == "paused" {
+			paused, st = true, "preparing"
+		}
+		o.Status = smtping.BulkJobStatus(st)
+	}
+	num := func(flag, v string, lo, hi int) (int, error) {
+		if v == "" {
+			return 0, nil
+		}
+		var n int
+		if _, err := fmt.Sscan(v, &n); err != nil || n < lo || n > hi {
+			return 0, fmt.Errorf("%s takes a number from %d to %d.", flag, lo, hi)
+		}
+		return n, nil
+	}
+	var err error
+	if o.Page, err = num("--page", a.page, 1, 1<<30); err != nil {
+		return nil, false, err
+	}
+	if o.PageSize, err = num("--page-size", a.size, 1, 100); err != nil {
+		return nil, false, err
+	}
+	return o, paused, nil
+}
+
+func onlyPaused(items []smtping.BulkJob) []smtping.BulkJob {
+	out := []smtping.BulkJob{}
+	for _, j := range items {
+		if strings.EqualFold(j.Status, "Paused") {
+			out = append(out, j)
+		}
+	}
+	return out
+}
+
+func jobSource(j smtping.BulkJob) string {
+	if j.FileName != nil && *j.FileName != "" {
+		return *j.FileName
+	}
+	return j.Source
+}
+
+func jobCount(j smtping.BulkJob) string {
+	total := "?"
+	if j.TotalEmails > 0 {
+		total = fmt.Sprint(j.TotalEmails)
+	}
+	s := fmt.Sprintf("%d / %s", j.ProcessedEmails, total)
+	if j.RemainingEmails != nil {
+		s += fmt.Sprintf(", %d left", *j.RemainingEmails)
+	}
+	return s
+}
+
+func printJobs(w io.Writer, items []smtping.BulkJob) {
+	if len(items) == 0 {
+		fmt.Fprintln(w, "No bulk job.")
+		return
+	}
+	rows := [][]string{{"JOB", "SOURCE", "STATUS", "VERIFIED", "CREATED"}}
+	for _, j := range items {
+		status := j.Status
+		if j.Cancelled {
+			status += " (cancelled)"
+		}
+		created := ""
+		if j.CreatedAt != nil {
+			created = j.CreatedAt.Local().Format("2006-01-02 15:04")
+		}
+		rows = append(rows, []string{j.JobID, jobSource(j), status, jobCount(j), created})
+	}
+	width := make([]int, len(rows[0]))
+	for _, r := range rows {
+		for i, c := range r {
+			if len(c) > width[i] {
+				width[i] = len(c)
+			}
+		}
+	}
+	for _, r := range rows {
+		line := ""
+		for i, c := range r {
+			if i == len(r)-1 {
+				line += c
+			} else {
+				line += fmt.Sprintf("%-*s  ", width[i], c)
+			}
+		}
+		fmt.Fprintln(w, strings.TrimRight(line, " "))
+	}
+}
+
 func friendly(err error) string {
 	switch {
 	case errors.Is(err, smtping.ErrAuthentication):
@@ -576,6 +739,39 @@ func run(ctx context.Context, a *args) int {
 			}
 			fmt.Printf("%s  %d / %d%s\n", j.Status, j.ProcessedEmails, j.TotalEmails, msg)
 		}
+	case "jobs":
+		opts, paused, err := jobsOptions(a)
+		if err != nil {
+			fail(exitUsage, "%s", err)
+		}
+		page, err := client(a).ListBulkJobs(ctx, opts)
+		must(err)
+		if paused {
+			page.Items = onlyPaused(page.Items)
+		}
+		if a.format == "json" {
+			printJSON(page)
+			return exitOK
+		}
+		printJobs(os.Stdout, page.Items)
+		if page.TotalPages > page.Page {
+			fmt.Fprintf(os.Stderr, "Page %d of %d: add --page %d\n", page.Page, page.TotalPages, page.Page+1)
+		}
+	case "cancel":
+		id := arg(0)
+		if id == "" {
+			fail(exitUsage, "Usage: smtping cancel <job-id> [--yes]")
+		}
+		confirmCancel(id, a)
+		r, err := client(a).CancelBulkJob(ctx, id)
+		if err != nil {
+			fail(cancelExit(err), "%s", cancelError(err))
+		}
+		if a.format == "json" {
+			printJSON(r)
+		} else {
+			fmt.Printf("%s  %s\n", r.Status, r.Message)
+		}
 	case "results":
 		if arg(0) == "" {
 			fail(exitUsage, "Usage: smtping results <job-id> [--out results.csv]")
@@ -617,7 +813,8 @@ func run(ctx context.Context, a *args) int {
 func completion(shell string) int {
 	cmds := strings.Join(commands, " ")
 	types := strings.Join(checkTypes, " ")
-	opts := "--key --json --table --out --wait --fail-on --data --yes --help --version"
+	opts := "--key --json --table --out --wait --fail-on --data --status --page --page-size --yes --help --version"
+	statuses := strings.Join(jobStatuses, " ")
 	quote := func(list []string) string {
 		q := make([]string, len(list))
 		for i, s := range list {
@@ -636,6 +833,7 @@ func completion(shell string) int {
     completion) COMPREPLY=($(compgen -W "bash zsh fish powershell" -- "$cur")); return;;
     raw) COMPREPLY=($(compgen -W "GET POST PUT DELETE" -- "$cur")); return;;
     --fail-on) COMPREPLY=($(compgen -W "avoid judgement" -- "$cur")); return;;
+    --status) COMPREPLY=($(compgen -W "` + statuses + `" -- "$cur")); return;;
     bulk|--out) COMPREPLY=($(compgen -f -- "$cur")); return;;
   esac
   COMPREPLY=($(compgen -W "` + opts + `" -- "$cur"))
@@ -652,6 +850,7 @@ _smtping() {
     completion) _values 'shell' bash zsh fish powershell;;
     raw) _values 'method' GET POST PUT DELETE;;
     bulk) _files;;
+    jobs) _values 'option' --status --page --page-size --json --table ` + statuses + `;;
     *) if (( CURRENT == 2 )); then _describe 'command' cmds; else _values 'option' ` + opts + `; fi;;
   esac
 }
@@ -671,6 +870,9 @@ complete -c smtping -l out -r -F
 complete -c smtping -l wait
 complete -c smtping -l fail-on -r -a "avoid judgement"
 complete -c smtping -l data -r
+complete -c smtping -l status -r -a "` + statuses + `"
+complete -c smtping -l page -r
+complete -c smtping -l page-size -r
 complete -c smtping -s y -l yes
 `,
 		"powershell": `Register-ArgumentCompleter -Native -CommandName smtping -ScriptBlock {
@@ -681,6 +883,7 @@ complete -c smtping -s y -l yes
     'check' { ` + quote(checkTypes) + ` }
     'completion' { 'bash','zsh','fish','powershell' }
     'raw' { 'GET','POST','PUT','DELETE' }
+    'jobs' { if ($words[-1] -eq '--status' -or $words[-2] -eq '--status') { ` + quote(jobStatuses) + ` } else { '--status','--page','--page-size','--json','--table' } }
     default { if ($words.Count -le 2) { ` + quote(commands) + ` } else { ` + quote(strings.Fields(opts)) + ` } }
   }
   $list | Where-Object { $_ -like "$wordToComplete*" } | ForEach-Object { [System.Management.Automation.CompletionResult]::new($_, $_, 'ParameterValue', $_) }
