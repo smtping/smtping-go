@@ -20,6 +20,7 @@ type BulkJob struct {
 	ProcessedEmails int    `json:"processedEmails"` // addresses with a verdict so far
 	RemainingEmails *int   `json:"remainingEmails"` // TotalEmails - ProcessedEmails, 0 once Succeeded; nil for older jobs
 	QueuePosition   *int   `json:"queuePosition"`   // 1 = next to start; set only while Queued
+	Cancelled       bool   `json:"cancelled"`       // true once a cancel took effect (stopping, or ended on it); false when absent
 	// Source is where the job came from: dashboard, api, mcp, n8n, apify, mailwizz, mautic, zapier, whmcs (open list).
 	Source       string       `json:"source,omitempty"`
 	FileName     *string      `json:"fileName"`          // uploaded file name for dashboard jobs, nil for API jobs
@@ -66,6 +67,14 @@ type BulkJobList struct {
 	TotalCount int       `json:"totalCount"`
 	TotalPages int       `json:"totalPages"`
 	Items      []BulkJob `json:"items"`
+}
+
+// BulkCancelResult is the answer of Client.CancelBulkJob.
+type BulkCancelResult struct {
+	JobID     string `json:"jobId"`
+	Status    string `json:"status"`    // Failed for a job that never started; Queued or Processing while it stops
+	Cancelled bool   `json:"cancelled"` // true once the cancel is accepted
+	Message   string `json:"message"`
 }
 
 type WaitOptions struct {
@@ -139,6 +148,30 @@ func (c *Client) ListBulkJobs(ctx context.Context, opts *ListBulkJobsOptions) (*
 // List is the same as Client.ListBulkJobs.
 func (b *BulkService) List(ctx context.Context, opts *ListBulkJobsOptions) (*BulkJobList, error) {
 	return b.c.ListBulkJobs(ctx, opts)
+}
+
+// CancelBulkJob cancels a bulk job. What is spent stays spent. A job that never started closes at once
+// with no charge. A running job stops at its next stop point: the addresses already checked are delivered
+// (and charged), the rest come back as unknown (free). Calling it again returns the same answer.
+// A job that has already finished returns an *Error with StatusCode 409 (code "already_finished" in Body).
+func (c *Client) CancelBulkJob(ctx context.Context, jobID string) (*BulkCancelResult, error) {
+	id := strings.TrimSpace(jobID)
+	if id == "" {
+		return nil, validation("job id is required")
+	}
+	var r BulkCancelResult
+	if err := c.Request(ctx, http.MethodPost, "/verify/bulk/"+url.PathEscape(id)+"/cancel", nil, &r); err != nil {
+		return nil, err
+	}
+	if r.JobID == "" {
+		r.JobID = id
+	}
+	return &r, nil
+}
+
+// Cancel is the same as Client.CancelBulkJob.
+func (b *BulkService) Cancel(ctx context.Context, jobID string) (*BulkCancelResult, error) {
+	return b.c.CancelBulkJob(ctx, jobID)
 }
 
 func (b *BulkService) Get(ctx context.Context, jobID string) (*BulkJob, error) {

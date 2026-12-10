@@ -81,6 +81,17 @@ for _, j := range page.Items {
 
 `Bulk.Get` returns the same fields plus `Summary`. While the job is processing, `Summary` holds the counts so far; once it has succeeded, the final counts. `QueuePosition` is set only while the job is queued (1 means next to start). For older jobs `TotalEmails` is 0 and `RemainingEmails` is nil. `FileName` is nil for API jobs.
 
+## Cancel a bulk job
+
+```go
+r, err := client.CancelBulkJob(ctx, jobID) // or client.Bulk.Cancel(ctx, jobID)
+if err == nil {
+	fmt.Println(r.Status, r.Cancelled, r.Message)
+}
+```
+
+What is spent stays spent. A job that never started closes at once with no charge. A running job delivers the addresses already checked (charged) and returns the rest as unknown (free). Calling it again gives the same answer. A job that has already finished returns an `*smtping.Error` with `StatusCode` 409 (`"code":"already_finished"` in `Body`). `Bulk.Get` and each item of `ListBulkJobs` carry `Cancelled` (false for a job that finished in full).
+
 ## Threat list checks
 
 ```go
