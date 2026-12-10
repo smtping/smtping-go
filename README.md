@@ -175,6 +175,20 @@ irm https://smtping.com/install.ps1 | iex             # Windows PowerShell
 go install github.com/smtping/smtping-go/cmd/smtping@latest
 ```
 
+Bulk jobs from the terminal:
+
+```bash
+smtping bulk leads.csv                     # submit a list, prints the job id
+smtping status <job-id>                    # progress of one job
+smtping jobs                               # your jobs from every source, newest first
+smtping jobs --status running --page 2 --page-size 50
+smtping cancel <job-id>                    # asks first; --yes to skip the question
+```
+
+`smtping jobs` shows the job id, the file name or source, the status (`Preparing`, `Paused`, `Processing`, `Succeeded` or `Failed`), the addresses verified out of the total with what is left, and when the job was created. `--status` takes `running`, `preparing`, `paused`, `succeeded` or `failed`; `paused` shows the paused lists of the page. Add `--json` for the full page.
+
+`smtping cancel` explains what a cancel does before it asks: the addresses already verified are delivered and charged, the others are not checked and not charged, and a list that has not started yet costs nothing. A team member without the admin role gets "Only a team admin can cancel this list." (exit code 1).
+
 Binaries for Linux, macOS and Windows (amd64, arm64) are attached to every [release](https://github.com/smtping/smtping-go/releases). Commands, output and exit codes are the same as the npm CLI: see [smtping.com/cli](https://smtping.com/cli).
 
 ## Links
