@@ -32,6 +32,8 @@ type BulkJob struct {
 }
 
 // BulkSummary holds the verdict counts of a job. While the job is processing they are the counts so far.
+// Risky is the total of every address that is not valid, invalid or unknown. The "risky" status alone is
+// RiskyBreakdown["riskyVerdict"], already part of that total.
 type BulkSummary struct {
 	Valid          int64            `json:"valid"`
 	Invalid        int64            `json:"invalid"`
@@ -40,7 +42,7 @@ type BulkSummary struct {
 	Safe           int64            `json:"safe"`
 	Avoid          int64            `json:"avoid"`
 	Judgement      int64            `json:"judgement"`
-	RiskyBreakdown map[string]int64 `json:"riskyBreakdown,omitempty"` // spamtrap, catchall, disposable, ...
+	RiskyBreakdown map[string]int64 `json:"riskyBreakdown,omitempty"` // spamtrap, catchall, disposable, riskyLegacy, riskyVerdict, ...
 }
 
 // BulkJobStatus filters Client.ListBulkJobs. The zero value lists every job.

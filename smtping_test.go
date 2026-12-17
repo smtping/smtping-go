@@ -12,7 +12,7 @@ import (
 )
 
 func TestBandFor(t *testing.T) {
-	cases := map[string]Band{"valid": BandSafe, "alias": BandSafe, "spamtrap": BandAvoid, "catch_all": BandJudgement, "": BandJudgement}
+	cases := map[string]Band{"valid": BandSafe, "alias": BandSafe, "spamtrap": BandAvoid, "catch_all": BandJudgement, "risky": BandJudgement, "a_future_status": BandJudgement, "": BandJudgement}
 	for status, want := range cases {
 		if got := BandFor(status); got != want {
 			t.Errorf("BandFor(%q) = %q, want %q", status, got, want)
@@ -30,6 +30,8 @@ func TestServerBandWins(t *testing.T) {
 		{`{"status":"valid","band":"other"}`, BandSafe},
 		{`{"status":"no_reply"}`, BandAvoid},
 		{`{"status":"risky_legacy"}`, BandJudgement},
+		{`{"status":"risky"}`, BandJudgement},
+		{`{"status":"risky","band":"judgement"}`, BandJudgement},
 		{`{"status":"valid_catchall"}`, BandSafe},
 	}
 	for _, c := range cases {
@@ -282,7 +284,7 @@ func TestBulkGetLiveProgress(t *testing.T) {
 	c, got, _ := queryServer(t, `{"jobId":"j1","status":"Processing","progress":40,"processedEmails":400,"totalEmails":1000,
  "remainingEmails":600,"queuePosition":null,"source":"api","fileName":null,
  "summary":{"valid":300,"invalid":50,"risky":50,"unknown":0,"avoid":50,"safe":300,"judgement":50,
-  "riskyBreakdown":{"spamtrap":0,"catchall":50}},
+  "riskyBreakdown":{"spamtrap":0,"catchall":40,"riskyVerdict":10}},
  "createdAt":"2026-12-10T09:00:00Z","startedAt":"2026-12-10T09:00:05Z","finishedAt":null,"errorMessage":null}`)
 	j, err := c.Bulk.Get(context.Background(), "j1")
 	if err != nil {
@@ -292,7 +294,8 @@ func TestBulkGetLiveProgress(t *testing.T) {
 		t.Fatalf("path = %s", got.path)
 	}
 	if j.TotalEmails != 1000 || j.RemainingEmails == nil || *j.RemainingEmails != 600 || j.Source != "api" ||
-		j.Summary == nil || j.Summary.Valid != 300 || j.Summary.Judgement != 50 || j.Summary.RiskyBreakdown["catchall"] != 50 ||
+		j.Summary == nil || j.Summary.Valid != 300 || j.Summary.Judgement != 50 || j.Summary.RiskyBreakdown["catchall"] != 40 ||
+		j.Summary.Risky != 50 || j.Summary.RiskyBreakdown["riskyVerdict"] != 10 ||
 		j.StartedAt == nil || j.FinishedAt != nil {
 		t.Fatalf("job = %+v", j)
 	}
