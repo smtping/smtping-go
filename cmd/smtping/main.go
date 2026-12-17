@@ -273,9 +273,9 @@ func writeCSV(file string, rows []row) {
 	}
 	defer f.Close()
 	w := csv.NewWriter(f)
-	_ = w.Write([]string{"email", "status", "band", "statusDescription", "isDisposable", "isFreeDomain", "isRoleBasedDomain", "isTypos"})
+	_ = w.Write([]string{"email", "status", "band", "statusDescription", "isDisposable", "isFreeDomain", "isRoleBasedDomain", "isTypos", "catchAllDomain", "catchAllResolved"})
 	for _, r := range rows {
-		_ = w.Write([]string{r.Email, r.Status, string(r.Band), r.StatusDescription, boolCell(r.IsDisposable), boolCell(r.IsFreeDomain), boolCell(r.IsRoleBasedDomain), boolCell(r.IsTypos)})
+		_ = w.Write([]string{r.Email, r.Status, string(r.Band), r.StatusDescription, boolCell(r.IsDisposable), boolCell(r.IsFreeDomain), boolCell(r.IsRoleBasedDomain), boolCell(r.IsTypos), r.CatchAllDomain, boolCell(r.CatchAllResolved)})
 	}
 	w.Flush()
 	fmt.Fprintf(os.Stderr, "Wrote %d rows to %s\n", len(rows), file)

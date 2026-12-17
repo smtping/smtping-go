@@ -32,13 +32,42 @@ func TestServerBandWins(t *testing.T) {
 		{`{"status":"risky_legacy"}`, BandJudgement},
 		{`{"status":"risky"}`, BandJudgement},
 		{`{"status":"risky","band":"judgement"}`, BandJudgement},
-		{`{"status":"valid_catchall"}`, BandSafe},
+		{`{"status":"valid_catchall"}`, BandSafe}, // retired, still in old lists
+		{`{"status":"valid_catchall","band":"safe"}`, BandSafe},
+		{`{"status":"valid_catchall","band":"judgement"}`, BandJudgement},
 	}
 	for _, c := range cases {
 		var r VerifyResult
 		if err := json.Unmarshal([]byte(c.json), &r); err != nil || r.Band() != c.want {
 			t.Errorf("%s: band %q, want %q (%v)", c.json, r.Band(), c.want, err)
 		}
+	}
+}
+
+func TestCatchAllFacts(t *testing.T) {
+	var r VerifyResult
+	if err := json.Unmarshal([]byte(`{"status":"valid","catchAllDomain":"yes","catchAllResolved":true}`), &r); err != nil ||
+		r.CatchAllDomain != "yes" || r.CatchAllResolved == nil || !*r.CatchAllResolved {
+		t.Fatalf("facts = %+v (%v)", r, err)
+	}
+	// Absent or null: not known, and never written back as false or 0.
+	for _, s := range []string{`{"status":"valid"}`, `{"status":"valid","catchAllDomain":null,"catchAllResolved":null}`} {
+		var old VerifyResult
+		if err := json.Unmarshal([]byte(s), &old); err != nil || old.CatchAllDomain != "" || old.CatchAllResolved != nil {
+			t.Errorf("%s: %+v (%v)", s, old, err)
+		}
+		if out, _ := json.Marshal(old); strings.Contains(string(out), "catchAll") {
+			t.Errorf("%s written as %s", s, out)
+		}
+	}
+	var s BulkSummary
+	if err := json.Unmarshal([]byte(`{"valid":300,"catchAllResolvedValid":168,"catchAllResolvedInvalid":0}`), &s); err != nil ||
+		s.CatchAllResolvedValid == nil || *s.CatchAllResolvedValid != 168 || s.CatchAllResolvedInvalid == nil || *s.CatchAllResolvedInvalid != 0 {
+		t.Fatalf("summary = %+v (%v)", s, err)
+	}
+	s = BulkSummary{}
+	if err := json.Unmarshal([]byte(`{"valid":300}`), &s); err != nil || s.CatchAllResolvedValid != nil || s.CatchAllResolvedInvalid != nil {
+		t.Fatalf("old summary = %+v (%v)", s, err)
 	}
 }
 

@@ -43,6 +43,11 @@ type BulkSummary struct {
 	Avoid          int64            `json:"avoid"`
 	Judgement      int64            `json:"judgement"`
 	RiskyBreakdown map[string]int64 `json:"riskyBreakdown,omitempty"` // spamtrap, catchall, disposable, riskyLegacy, riskyVerdict, ...
+
+	// Addresses on catch-all domains that still got a clear verdict. Already part of Valid and Invalid.
+	// Nil when not known (old job, or still running).
+	CatchAllResolvedValid   *int64 `json:"catchAllResolvedValid,omitempty"`
+	CatchAllResolvedInvalid *int64 `json:"catchAllResolvedInvalid,omitempty"`
 }
 
 // BulkJobStatus filters Client.ListBulkJobs. The zero value lists every job.
