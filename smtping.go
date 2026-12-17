@@ -31,9 +31,9 @@ const (
 type Band string
 
 const (
-	BandSafe      Band = "safe"      // valid, alias, valid_catchall: send
+	BandSafe      Band = "safe"      // valid, alias: send
 	BandAvoid     Band = "avoid"     // invalid, spamtrap, disposable, blacklisted, complainer, spambot, inbox_full: remove
-	BandJudgement Band = "judgement" // catch_all, risky, risky_legacy, unknown, role and others: your call
+	BandJudgement Band = "judgement" // catchall, risky, risky_legacy, unknown, role and others: your call
 )
 
 // Check is a threat list available to Client.Check and Client.CheckBatch.
@@ -54,7 +54,9 @@ func IsEmail(v string) bool { return emailRe.MatchString(strings.TrimSpace(v)) }
 // BandFor returns the routing band for a verification status. VerifyResult.Band is the one the API decided.
 func BandFor(status string) Band {
 	switch status {
-	case "valid", "alias", "valid_catchall":
+	case "valid", "alias":
+		return BandSafe
+	case "valid_catchall": // retired status: only old lists still contain it
 		return BandSafe
 	case "invalid", "spamtrap", "disposable", "blacklisted", "complainer", "spambot", "inbox_full", "no_reply":
 		return BandAvoid
@@ -89,6 +91,13 @@ type VerifyResult struct {
 	IsRoleBasedDomain *bool  `json:"isRoleBasedDomain,omitempty"`
 	IsTypos           *bool  `json:"isTypos,omitempty"`
 	ServerBand        Band   `json:"band,omitempty"` // as returned by the API; use Band()
+
+	// CatchAllDomain is "yes", "no" or "unknown": the domain's mail server accepts every address.
+	// Empty when not known (old results).
+	CatchAllDomain string `json:"catchAllDomain,omitempty"`
+	// CatchAllResolved is true when the domain is catch-all and the address still got a clear verdict,
+	// valid or invalid. Nil when not known (old results).
+	CatchAllResolved *bool `json:"catchAllResolved,omitempty"`
 }
 
 // Band returns Safe, Avoid or Judgement as decided by the API, or derived from Status when the
@@ -126,7 +135,7 @@ type CheckBatchResult struct {
 }
 
 // OfflineResult is the answer of Client.VerifyOffline. Status is "reject", a verdict of an earlier
-// full verification (valid, alias, invalid, catchall, valid_catchall, inbox_full) or "unknown".
+// full verification (valid, alias, invalid, catchall, inbox_full) or "unknown".
 type OfflineResult struct {
 	Email            string     `json:"email"`
 	Domain           string     `json:"domain"`
