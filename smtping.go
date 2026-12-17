@@ -33,7 +33,7 @@ type Band string
 const (
 	BandSafe      Band = "safe"      // valid, alias, valid_catchall: send
 	BandAvoid     Band = "avoid"     // invalid, spamtrap, disposable, blacklisted, complainer, spambot, inbox_full: remove
-	BandJudgement Band = "judgement" // catch_all, unknown, risky_legacy, role and others: your call
+	BandJudgement Band = "judgement" // catch_all, risky, risky_legacy, unknown, role and others: your call
 )
 
 // Check is a threat list available to Client.Check and Client.CheckBatch.
@@ -77,6 +77,9 @@ func Version() string {
 	return "dev"
 }
 
+// VerifyResult is the answer for one address. Status is passed through as the API sends it, new values
+// included. "risky": checked, but nothing proves that the mailbox exists or not. "unknown": could not be
+// checked this time (free).
 type VerifyResult struct {
 	Email             string `json:"email"`
 	Status            string `json:"status"`
