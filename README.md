@@ -4,7 +4,7 @@ Official Go SDK for the [SMTPing](https://smtping.com) email verification API.
 
 - Go 1.21 or later, standard library only
 - `context.Context` on every call, typed errors usable with `errors.Is`
-- Automatic retries on rate limits (429) and server errors (5xx)
+- Automatic retries that never create the same list, or charge the same check, twice
 - Bulk jobs up to 100,000 addresses, with polling built in
 
 ## Install
@@ -186,7 +186,7 @@ Kinds: `ErrAuthentication`, `ErrInsufficientCredits`, `ErrRateLimit`, `ErrValida
 | `WithAPIKey` | `SMTPING_API_KEY` | required |
 | `WithBaseURL` | `https://api.smtping.com/api/v1` | |
 | `WithTimeout` | 60 seconds | per request |
-| `WithMaxRetries` | `3` | network errors, 429, 5xx |
+| `WithMaxRetries` | `3` | 429 and 503; for reads also network errors and every 5xx |
 | `WithHTTPClient` | `http.DefaultClient` | |
 
 ## CLI

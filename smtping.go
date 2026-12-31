@@ -10,6 +10,7 @@ import (
 	"io"
 	"math"
 	"math/rand"
+	"net"
 	"net/http"
 	"os"
 	"regexp"
@@ -335,9 +336,13 @@ func (c *Client) Credits(ctx context.Context) (*Credits, error) {
 	return &r, nil
 }
 
-// Request is a low-level call to any endpoint. It retries network errors, 429 and 5xx,
+// Request is a low-level call to any endpoint. It retries 429 and 503, and for a GET also network errors and every 5xx,
 // and decodes a JSON response into out when out is not nil.
+//
+// Everything but a GET can start a list or use pings: when the answer is lost nobody knows whether the API did the work,
+// so it is sent again only when nothing was done (429, 503, or the connection never opened).
 func (c *Client) Request(ctx context.Context, method, path string, body, out any) error {
+	read := method == http.MethodGet
 	var payload []byte
 	if body != nil {
 		b, err := json.Marshal(body)
@@ -352,16 +357,21 @@ func (c *Client) Request(ctx context.Context, method, path string, body, out any
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
-			if attempt < c.MaxRetries {
+			safe := read || neverSent(err)
+			unsure := ""
+			if !safe {
+				unsure = ". It was not sent again: the API may have received it. Check your bulk jobs or your balance first."
+			}
+			if safe && attempt < c.MaxRetries {
 				if serr := sleepCtx(ctx, backoff(attempt+1)); serr != nil {
 					return serr
 				}
 				continue
 			}
 			if errors.Is(err, context.DeadlineExceeded) {
-				return &Error{Kind: ErrTimeout, Message: "request timed out after " + c.Timeout.String(), Err: err}
+				return &Error{Kind: ErrTimeout, Message: "request timed out after " + c.Timeout.String() + unsure, Err: err}
 			}
-			return &Error{Kind: ErrNetwork, Message: "network error: " + err.Error(), Err: err}
+			return &Error{Kind: ErrNetwork, Message: "network error: " + err.Error() + unsure, Err: err}
 		}
 		if status >= 200 && status < 300 {
 			if out == nil || len(bytes.TrimSpace(data)) == 0 {
@@ -372,7 +382,7 @@ func (c *Client) Request(ctx context.Context, method, path string, body, out any
 			}
 			return nil
 		}
-		if (status == http.StatusTooManyRequests || status >= 500) && attempt < c.MaxRetries {
+		if (status == http.StatusTooManyRequests || status == http.StatusServiceUnavailable || (read && status >= 500)) && attempt < c.MaxRetries {
 			wait := backoff(attempt + 1)
 			if s, perr := strconv.Atoi(strings.TrimSpace(header.Get("Retry-After"))); perr == nil && s > 0 {
 				wait = time.Duration(s) * time.Second
@@ -384,6 +394,12 @@ func (c *Client) Request(ctx context.Context, method, path string, body, out any
 		}
 		return errorFor(status, data)
 	}
+}
+
+// neverSent: the connection never opened, the API received nothing.
+func neverSent(err error) bool {
+	var op *net.OpError
+	return errors.As(err, &op) && op.Op == "dial"
 }
 
 func (c *Client) do(ctx context.Context, method, path string, payload []byte) (int, []byte, http.Header, error) {

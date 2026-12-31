@@ -281,23 +281,12 @@ func writeCSV(file string, rows []row) {
 	fmt.Fprintf(os.Stderr, "Wrote %d rows to %s\n", len(rows), file)
 }
 
-var emailRe = regexp.MustCompile(`[^\s,;"'<>]+@[^\s,;"'<>]+\.[^\s,;"'<>]+`)
-
 func emailsFromFile(file string) []string {
 	b, err := os.ReadFile(file)
 	if err != nil {
 		fail(exitUsage, "File not found: %s", file)
 	}
-	seen := map[string]bool{}
-	var out []string
-	for _, e := range emailRe.FindAllString(string(b), -1) {
-		e = strings.ToLower(e)
-		if smtping.IsEmail(e) && !seen[e] {
-			seen[e] = true
-			out = append(out, e)
-		}
-	}
-	return out
+	return extractEmails(decodeText(b))
 }
 
 func summary(rows []row) {
